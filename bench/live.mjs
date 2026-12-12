@@ -38,13 +38,13 @@ const c = await connect({ timeoutMs: 30000 });
 const J = (r) => { const t = text(r); try { return JSON.parse(t); } catch { return t; } };
 let tabId, homes = [];
 try {
-  const before = new Set(lofts().map((l) => l.displayId));
   const nt = J(await c.call("new_tab", { url: `http://127.0.0.1:${srv.address().port}/`, loft: "1280x800" }));
   tabId = nt.tabId; const target = { tabId };
-  const loft = lofts().find((l) => !before.has(l.displayId));
+  // perch may reuse a parked loft window, so the loft is the one new_tab names, not a new display.
+  const loft = lofts().find((l) => l.id === nt.loft);
   if (!tabId || !loft) throw new Error(`no loft tab: ${JSON.stringify(nt)}`);
   const dry = (mode) => ({ VEIL_DRY: mode, VEIL_DISPLAYS: String(loft.displayId) });
-  const ev = async (s) => J(await c.call("eval_js", { script: s, target }));
+  const ev = async (s) => J(await c.call("eval_js", { script: s, target, world: "main" }));
 
   // Up, and the page under the veil.
   const home = mkdtempSync(join(tmpdir(), "veil-bench-")); homes.push(home);

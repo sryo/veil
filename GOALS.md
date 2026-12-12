@@ -21,6 +21,7 @@ When two goals conflict, the higher one wins.
 ## How we know
 | Goal | Metric | Where | Run |
 |---|---|---|---|
+| 1 | `veil up`, `veil status`, `veil down` report coverage and release the holder | `test/cli.test.mjs` | `node --test test/cli.test.mjs` |
 | 1 | veil windows left after a lock and after a failed one, re-raises after the lock, stalled holders the warden kills, warden locks after a clean exit (fake world) | `bench/run.mjs` | `node bench/run.mjs` |
 | 2 | triggers that lock, out of every kind; ticks from trigger to lock request (fake world) | `bench/run.mjs` | `node bench/run.mjs` |
 | 1 | on a loft with the lock stubbed: windows left after a lock, a failed lock, a stalled and a killed holder; seconds until a failed lock drops the cover; with the user away (`--real`), veil windows left on the real lock screen, the Mac locked, keys going to the real veil | `bench/live.mjs` | live: `node bench/live.mjs` |
