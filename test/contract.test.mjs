@@ -45,3 +45,9 @@ test("R12 a real veil takes the keyboard, so the first key lands on the cover", 
   // A dry run (a bench while the user may be here) takes it only when asked.
   assert.match(SOURCE, /const takeKeys = !dry \|\| env\.VEIL_TAKE_KEYS === "1"/);
 });
+
+test("live bench keeps the Safari target and only fium can allow a real lock", () => {
+  const live = readFileSync(new URL("../bench/live.mjs", import.meta.url), "utf8");
+  assert.match(live, /call\("new_tab", \{[^}]*app: "Safari"/);
+  assert.match(live, /const away = spawnSync\("fium", \["away"\]\).status === 0;/);
+});

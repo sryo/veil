@@ -65,9 +65,11 @@ test("R8 down with no veil up says so", (t) => {
 
 test("R8 bad arguments are refused before anything starts", (t) => {
   const home = fresh(); t.after(() => cleanup(home));
-  const gone = spawn("true"); 
+  const gone = spawn("true");
+  const deny = 'process.kill = () => { throw Object.assign(new Error("denied"), {code:"EPERM"}) }';
   for (const [args, code, extra] of [
     [["up", "--owner", "999999"], "bad_owner"],
+    [["up", "--owner", "123"], "bad_owner", { NODE_OPTIONS: "--import=data:text/javascript," + encodeURIComponent(deny) }],
     [["up", "--owner", "abc"], "bad_owner"],
     [["up", "--max", "0"], "bad_max"],
     [["up", "--max", "721"], "bad_max"],

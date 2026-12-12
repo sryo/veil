@@ -38,7 +38,7 @@ const c = await connect({ timeoutMs: 30000 });
 const J = (r) => { const t = text(r); try { return JSON.parse(t); } catch { return t; } };
 let tabId, homes = [];
 try {
-  const nt = J(await c.call("new_tab", { url: `http://127.0.0.1:${srv.address().port}/`, loft: "1280x800" }));
+  const nt = J(await c.call("new_tab", { app: "Safari", url: `http://127.0.0.1:${srv.address().port}/`, loft: "1280x800" }));
   tabId = nt.tabId; const target = { tabId };
   // perch may reuse a parked loft window, so the loft is the one new_tab names, not a new display.
   const loft = lofts().find((l) => l.id === nt.loft);
@@ -106,12 +106,12 @@ try {
   const fg1 = probe();
   put("foreground app changes", "lower", "quality", fg0.front === fg1.front ? 0 : 1);
 
-  // With the user away (fium away, or no real input for 5 minutes): one real
+  // Only when fium confirms the user is away, run one real
   // veil over every screen. It holds the keyboard, perch's press still lands,
   // and `veil down` locks the Mac with nothing of veil's left on screen.
   if (process.argv.includes("--real")) {
-    const away = spawnSync("fium", ["away"]).status === 0 || probe().idle >= 300;
-    if (!away) console.error("live: --real skipped, the user is here");
+    const away = spawnSync("fium", ["away"]).status === 0;
+    if (!away) console.error("live: --real skipped, fium did not confirm the user is away");
     else {
       const h = mkdtempSync(join(tmpdir(), "veil-bench-")); homes.push(h);
       const u = veil(h, {}, "up", "--max", "5");

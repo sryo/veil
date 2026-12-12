@@ -25,7 +25,7 @@ function out(o, human, code = 0) {
 }
 const fail = (code, error, exit = 1) => out({ ok: false, code, error }, error, exit);
 const opt = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1] ?? ""; };
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const alive = (pid, mustMonitor = false) => { try { process.kill(pid, 0); return true; } catch (e) { return !mustMonitor && e.code === "EPERM"; } };
 // A recorded pid counts only while ps still shows it running veil's holder.
 function holderUp(r) {
   if (!r || !alive(r.pid)) return false;
@@ -59,7 +59,7 @@ async function up() {
   let owner = 0;
   if (ownerArg !== undefined) {
     owner = /^\d+$/.test(ownerArg) ? Number(ownerArg) : 0;
-    if (!owner || !alive(owner)) fail("bad_owner", `--owner ${ownerArg} is not a running process`);
+    if (!owner || !alive(owner, true)) fail("bad_owner", `--owner ${ownerArg} must be a running process veil can monitor`);
   }
   const maxArg = opt("--max");
   const minutes = maxArg === undefined ? 120 : Number(maxArg);
