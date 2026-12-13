@@ -166,3 +166,17 @@ test("the cover's mark creeps: near center, never fast, never still for long", (
   assert.ok(fastest < 1, `moves ${fastest} pt/s`);
   assert.ok(still < 30, `sits within 1 pt of one spot for ${still} s`);
 });
+
+test("a physical display arriving before the first warden reading locks as soon as the warden is ready", () => {
+  const displays = [...D, { id: 2, loft: false, mirrorOf: 0 }];
+  const state = drive(holderInit({ max: 7200 }), [base({ wardenAlive: null })]).s;
+  const safe = [...D, { id: 2, loft: true, mirrorOf: 0 }, { id: 3, loft: false, mirrorOf: 1 }];
+  const control = drive(state, [base({ t: 0.3, displays: safe })]);
+  assert.equal(control.s.phase, "arming");
+  assert.deepEqual(kinds(control.acts), []);
+  const o = drive(state, [base({ t: 0.3, displays })]);
+  assert.deepEqual(kinds(o.acts), ["lock"]);
+  assert.equal(o.acts[0].why, "display");
+  const end = drive(o.s, [base({ t: 0.4, displays, locked: true })]);
+  assert.deepEqual(kinds(end.acts), ["close", "exit"]);
+});

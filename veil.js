@@ -44,9 +44,13 @@ function holderStep(s, r) {
   }
   if (r.locked) { end("locked"); return { s, act }; }
   if (s.phase === "starting") {
-    if (r.wardenAlive && r.coverOk && !uncovered(r).length) s.phase = "arming";
-    else if (r.t - s.t0 >= K.PARTNER_WAIT) end(r.coverOk && !uncovered(r).length ? "no_warden" : "cover_failed");
-    return { s, act };
+    if (!r.wardenAlive || !r.coverOk) {
+      if (r.t - s.t0 >= K.PARTNER_WAIT) end(r.coverOk && !uncovered(r).length ? "no_warden" : "cover_failed");
+      return { s, act };
+    }
+    // A display may have appeared between the initial cover and the warden handshake.
+    s.phase = "arming";
+    if (!uncovered(r).length) return { s, act };
   }
   let why = null;
   if (r.down) why = "down";
