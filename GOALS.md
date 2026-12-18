@@ -29,7 +29,7 @@ When two goals conflict, the higher one wins.
 | 3 | on a loft under the veil: page visible, frames per second, trusted clicks and presses that hit, idle-counter resets from the agent's input, foreground app changes | `bench/live.mjs` | live: `node bench/live.mjs` |
 | 4 | holder memory, CPU seconds per minute, `veil up` time | `bench/live.mjs` | live: `node bench/live.mjs` |
 
-Caps: `all=ask quality=hard time=ask+10%`
+Caps: `all=ask quality=hard time=ask+10% loc=ask+10% bytes=ask+10%`
 
 ## Non-goals
 - Unlocking, or any way back in other than your password or Touch ID.
