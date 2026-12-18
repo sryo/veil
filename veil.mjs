@@ -86,13 +86,15 @@ async function up() {
   if (!h.line || !h.line.ok) { stop(h.child); fail(h.line?.code || "holder_timeout", h.line?.error || "the cover didn't come up in time; nothing was locked"); }
   const w = await start(["warden", HOME, String(h.line.pid), String(max)]);
   if (!w.line || !w.line.ok) { stop(w.child); stop(h.child); fail("holder_timeout", "the warden didn't start in time; the cover is gone and nothing was locked"); }
-  const caff = spawn(CAFF[0], [...CAFF.slice(1), String(h.line.pid)], { detached: true, stdio: "ignore" });
-  caff.on("error", () => {});
-  for (const c of [h.child, w.child, caff]) { c.stdout?.destroy(); c.unref(); }
-  const rec = { pid: h.line.pid, warden: w.line.pid, caffeinate: caff.pid, owner: owner || undefined, covered: h.line.covered, max, started: new Date().toISOString(), dry: dry || undefined };
+  // --let-sleep keeps nothing awake: the display sleeps once the work under the veil stops, and that locks.
+  const letSleep = args.includes("--let-sleep");
+  const caff = letSleep ? null : spawn(CAFF[0], [...CAFF.slice(1), String(h.line.pid)], { detached: true, stdio: "ignore" });
+  caff?.on("error", () => {});
+  for (const c of [h.child, w.child, caff]) { c?.stdout?.destroy(); c?.unref(); }
+  const rec = { pid: h.line.pid, warden: w.line.pid, caffeinate: caff?.pid, letSleep: letSleep || undefined, owner: owner || undefined, covered: h.line.covered, max, started: new Date().toISOString(), dry: dry || undefined };
   writeFileSync(REC, JSON.stringify(rec) + "\n");
   const n = rec.covered.length;
-  out({ ok: true, up: true, ...rec }, `veil is up on ${n} screen${n === 1 ? "" : "s"}. Once you stop typing, any touch locks this Mac${owner ? `, and so does process ${owner} ending` : ""}. It locks after ${minutes} minutes at the latest.`);
+  out({ ok: true, up: true, ...rec }, `veil is up on ${n} screen${n === 1 ? "" : "s"}. Once you stop typing, any touch locks this Mac${owner ? `, and so does process ${owner} ending` : ""}. It locks after ${minutes} minutes at the latest${letSleep ? ", or when the display sleeps" : ""}.`);
 }
 
 function status() {
@@ -100,7 +102,7 @@ function status() {
   let last;
   try { last = JSON.parse(readFileSync(join(HOME, "exit.json"), "utf8")).why; } catch {}
   if (!holderUp(r)) out({ up: false, last }, last ? `no veil is up (the last one ended: ${last})` : "no veil is up");
-  out({ up: true, ...r }, `veil is up since ${r.started} on ${r.covered.length} screen(s); it locks by ${new Date(Date.parse(r.started) + r.max * 1000).toLocaleTimeString()}`);
+  out({ up: true, ...r }, `veil is up since ${r.started} on ${r.covered.length} screen(s); it locks by ${new Date(Date.parse(r.started) + r.max * 1000).toLocaleTimeString()}${r.letSleep ? ", or when the display sleeps" : ""}`);
 }
 
 async function down() {
@@ -133,9 +135,11 @@ function watch() {
     const strings = WATCH.map((s) => `<string>${s.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</string>`).join("");
     writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>${LABEL}</string><key>ProgramArguments</key><array>${strings}</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>AbandonProcessGroup</key><true/><key>LimitLoadToSessionType</key><string>Aqua</string></dict></plist>\n`);
     launchctl("bootout", `${gui}/${LABEL}`);
-    const r = launchctl("bootstrap", gui, plist);
+    // launchd refuses a load while the bootout before it is still settling.
+    let r;
+    for (let i = 0; i < 6; i++) { r = launchctl("bootstrap", gui, plist); if (r.status === 0) break; spawnSync("sleep", ["0.5"]); }
     if (r.status !== 0) fail("launchd", `launchd refused ${plist}: ${(r.stderr || "").trim()}; run launchctl bootstrap ${gui} ${plist}`);
-    out({ ok: true, plist }, `veil now comes up on its own after 5 minutes with nobody at this Mac (${plist}).`);
+    out({ ok: true, plist }, `veil now comes up on its own when nobody is at this Mac and something keeps its screen on (${plist}).`);
   }
   if (!args.includes("--once")) {
     // In the foreground the watcher ends with this process.
@@ -153,4 +157,4 @@ if (cmd === "up") await up();
 else if (cmd === "status") status();
 else if (cmd === "down") await down();
 else if (cmd === "watch") watch();
-else fail("usage", "usage: veil up [--owner <pid>] [--max <minutes>] | status | down | watch [--once | --install | --uninstall]  [--json]", 2);
+else fail("usage", "usage: veil up [--owner <pid>] [--max <minutes>] [--let-sleep] | status | down | watch [--once | --install | --uninstall]  [--json]", 2);

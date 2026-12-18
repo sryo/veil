@@ -18,7 +18,8 @@ const K = {
   LOCK_WAIT: 3,       // seconds a lock has to take before the cover drops
   MAX_GRACE: 5,       // seconds past the time limit before the warden steps in
   INPUT_EPS: 0.05,    // an idle counter drop smaller than this is noise
-  DRIFT: 40,          // points the cover's mark wanders from center, each way
+  ROAM: 0.7,          // points a second the cover's mark roams its screen at, sideways
+  PAST: 30,           // seconds past its own sleep timer before a display counts as kept on
   AWAY: 300,          // seconds of no input before the watcher takes the user for gone
   WATCH_TICK: 15,     // seconds between the watcher's readings
   HOLD_STALE: 10800,  // a display hold this old is a forgotten tab, not someone watching
@@ -33,7 +34,7 @@ function holderInit(o) { return { phase: "starting", t0: null, lastIdle: null, m
 
 // One reading in, the state and the actions out. r: {t, idle, displays:
 // [{id, loft, mirrorOf}], covered, coverOk, ownerAlive, wardenAlive (null:
-// not seen yet), down, locked}.
+// not seen yet), down, locked, asleep}.
 function holderStep(s, r) {
   s = Object.assign({}, s);
   const act = [];
@@ -62,6 +63,7 @@ function holderStep(s, r) {
   if (r.down) why = "down";
   else if (!r.ownerAlive) why = "owner";
   else if (!r.wardenAlive) why = "warden";
+  else if (r.asleep && !s.dry) why = "dark";
   else if (!r.coverOk) why = "cover";
   else if (uncovered(r).length) why = "display";
   else if (r.t - s.t0 >= s.max) why = "max";
@@ -75,12 +77,14 @@ function holderStep(s, r) {
   return { s, act };
 }
 
-// Where the cover's mark sits t seconds in, in points from center: it creeps
-// along very slow sine waves (15 and 11 minutes) plus a 2-minute circle, under
-// a point a second, so it never sits still (OLED burn-in) and never jumps.
-function drift(t) {
-  const w = 2 * Math.PI, c = K.DRIFT / 5;
-  return { x: 4 * c * Math.sin(w * t / 900) + c * Math.cos(w * t / 120), y: 3 * c * Math.sin(w * t / 660) + c * Math.sin(w * t / 120) };
+// Where the cover's mark sits t seconds in, in points from center, given the
+// room it has each way (ax, ay): it bounces around the whole screen at a
+// steady pace under a point a second, each axis on its own, so no spot stays
+// lit for long (burn-in), it never rests and it never jumps.
+function drift(t, ax, ay) {
+  // d points travelled back and forth between -a and a, starting at 0.
+  const tri = (d, a) => { a = Math.max(a, 1); const m = (d + a) % (4 * a); return m < 2 * a ? m - a : 3 * a - m; };
+  return { x: tri(K.ROAM * t, ax), y: tri(0.77 * K.ROAM * t, ay) };
 }
 
 // Physical displays nothing covers: not a loft, and not a mirror of a covered one.
@@ -108,6 +112,10 @@ function awayStep(r) {
   if (r.idle < K.AWAY) return no("input " + Math.floor(r.idle) + "s ago");
   // Waking the display and unlocking don't always reset the idle counter.
   if (r.since < K.AWAY) return no("locked or dark " + Math.floor(r.since) + "s ago");
+  // Left alone, the display sleeps and the Mac needs no veil; one still on past
+  // its own sleep timer is being kept on.
+  const need = r.sleepAfter ? r.sleepAfter + K.PAST : 0;
+  if (r.idle < need) return no("the display sleeps on its own in " + Math.ceil(need - r.idle) + "s");
   const mine = r.holds.filter((h) => AGENT_HOLDERS.indexOf(h.name) < 0 && h.age < K.HOLD_STALE)[0];
   if (mine) return no(mine.name + " keeps the display on");
   return { up: true, why: "no input for " + Math.floor(r.idle) + "s" };
@@ -187,6 +195,7 @@ function run(argv) {
       // The record outlives its veil, and its pid can become someone else's.
       if (rec && alive(JSON.parse(rec).pid)) r.up = / holder /.test(sh("/bin/ps", ["-o", "command=", "-p", String(JSON.parse(rec).pid)]));
       // pmset only once everything cheaper says nobody's there.
+      if (fake.sleepAfter === undefined && r.idle >= K.AWAY && !r.locked && !r.asleep && !r.up) { const m = /^\s*displaysleep\s+(\d+)/m.exec(sh("/usr/bin/pmset", ["-g"])); r.sleepAfter = m ? m[1] * 60 : 0; }
       if (awayStep(r).up && !fake.holds) r.holds = holds(sh("/usr/bin/pmset", ["-g", "assertions"]));
       return r;
     };
@@ -198,7 +207,7 @@ function run(argv) {
       if (!d.up || tried) continue;
       tried = true;
       log({ ev: "up", why: d.why });
-      let o; try { o = JSON.parse(sh(argv[2], [argv[3], "up", "--json"])); } catch (e) { o = { ok: false, code: "no_answer" }; }
+      let o; try { o = JSON.parse(sh(argv[2], [argv[3], "up", "--let-sleep", "--json"])); } catch (e) { o = { ok: false, code: "no_answer" }; }
       log({ ev: "raised", ok: !!o.ok, code: o.code });
       // Nobody is there and the cover didn't come up: failing means locking.
       if (!o.ok && o.code !== "already_up" && o.code !== "busy") lock("raise_failed");
@@ -278,14 +287,13 @@ function run(argv) {
       const x = Math.round((width - bw) / 2), y = Math.round((height - bh) / 2);
       box.setFrameOrigin($.NSMakePoint(x, y));
       w.contentView.addSubview(box);
-      return { box, x, y };
+      return { box, x, y, ax: x - 8, ay: y - 8 };
     } catch (e) { return null; }
   }
   // Moves every mark to where drift() says it is t seconds in, between pixels
   // too, so it glides rather than stepping a pixel at a time.
   function wander(t) {
-    const d = drift(t);
-    for (const id of Object.keys(wins)) { const m = wins[id].mark; if (m) m.box.setFrameOrigin($.NSMakePoint(m.x + d.x, m.y + d.y)); }
+    for (const id of Object.keys(wins)) { const m = wins[id].mark; if (m) { const d = drift(t, m.ax, m.ay); m.box.setFrameOrigin($.NSMakePoint(m.x + d.x, m.y + d.y)); } }
   }
   function cover() {
     const main = $.CGDisplayBounds($.CGMainDisplayID());
@@ -358,7 +366,7 @@ function run(argv) {
       write(path("beat"), String(now()));
       keys();
       if (!warden) { const wj = read(path("warden.json")); warden = wj ? JSON.parse(wj).pid : 0; }
-      r = { displays: screens(), covered: Object.keys(wins).map(Number), locked: locked() };
+      r = { displays: screens(), covered: Object.keys(wins).map(Number), locked: locked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1 };
     }
     // The cheap triggers every tick: input, `veil down`, and both processes.
     r = Object.assign({}, r, { t: now(), idle: idle(), coverOk: ok, down: exists(path("down")), ownerAlive: !owner || alive(owner), wardenAlive: warden ? alive(warden) : null });

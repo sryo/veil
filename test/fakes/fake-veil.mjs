@@ -2,12 +2,18 @@
 // FAKE_VEIL: "ok" (default), "fail" (the holder answers ok:false), "mute"
 // (no answer). Once up it stays alive until killed; the holder ends like
 // veil.js when HOME/down appears, writing HOME/exit.json.
-import { writeFileSync, existsSync, appendFileSync } from "node:fs";
+import { writeFileSync, existsSync, appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const [mode, home, a2] = process.argv.slice(2);
 const how = process.env.FAKE_VEIL || "ok";
 // As `launchctl`: FAKE_LAUNCHCTL names the file its arguments are appended to.
-if (process.env.FAKE_LAUNCHCTL) { appendFileSync(process.env.FAKE_LAUNCHCTL, process.argv.slice(2).join(" ") + "\n"); process.exit(0); }
+// FAKE_LAUNCHCTL_REFUSE=<n> refuses that many bootstraps first, as launchd does while a bootout is still settling.
+if (process.env.FAKE_LAUNCHCTL) {
+  appendFileSync(process.env.FAKE_LAUNCHCTL, process.argv.slice(2).join(" ") + "\n");
+  const seen = readFileSync(process.env.FAKE_LAUNCHCTL, "utf8").split("\n").filter((l) => l.startsWith("bootstrap ")).length;
+  if (process.argv[2] === "bootstrap" && seen <= Number(process.env.FAKE_LAUNCHCTL_REFUSE || 0)) { process.stderr.write("Bootstrap failed: 5: Input/output error\n"); process.exit(5); }
+  process.exit(0);
+}
 const say = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 if (mode === "holder") {
   if (how === "fail") { say({ ok: false, code: "cover_failed", error: "a display could not be covered" }); process.exit(1); }

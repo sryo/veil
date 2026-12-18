@@ -18,7 +18,7 @@ When two goals conflict, the higher one wins.
 2. **Locks on the first touch.** Every physical screen is covered. A key, click or mouse move, the agent's task ending, a screen added, the cover failing, the time limit, or either veil process dying locks the Mac fast.
 3. **Out of the agent's way.** Under the veil a page keeps painting at full rate, and perch's background clicks, presses and screenshots still land; the agent's own background input never trips it.
 4. **Cheap.** Little memory and CPU while it waits; up in about a second.
-5. **Up when you forget.** With the watcher installed, a Mac left unlocked with the screen on and nobody at it for 5 minutes gets a veil, whatever keeps the screen on; your own video or call, a locked screen or a veil already up doesn't.
+5. **Up when you forget.** With the watcher installed, a Mac left unlocked with nobody at it for 5 minutes, its screen still on past its own sleep time, gets a veil, whatever keeps the screen on; your own video or call, a locked screen or a veil already up doesn't. That veil keeps nothing awake: when the work stops the display sleeps and the Mac locks.
 
 ## How we know
 | Goal | Metric | Where | Run |

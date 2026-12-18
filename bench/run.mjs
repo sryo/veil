@@ -12,7 +12,7 @@ const armed = () => drive(holderStep, holderInit({ max: 3600 }), [r0({ t: 0, idl
 const ticks = (from, n, f) => Array.from({ length: n }, (_, i) => f(from + (i + 1) * K.TICK, (i + 1) * K.TICK));
 
 // Every holder trigger, then every warden one: did it lock, and how many ticks after it showed?
-const holderKinds = { input: { idle: 0.01 }, owner: { ownerAlive: false }, down: { down: true }, display: { displays: [...D, { id: 2, loft: false, mirrorOf: 0 }] }, cover: { coverOk: false }, warden: { wardenAlive: false }, max: { t: 3700, idle: 3699 } };
+const holderKinds = { input: { idle: 0.01 }, owner: { ownerAlive: false }, down: { down: true }, display: { displays: [...D, { id: 2, loft: false, mirrorOf: 0 }] }, cover: { coverOk: false }, warden: { wardenAlive: false }, dark: { asleep: true }, max: { t: 3700, idle: 3699 } };
 let locks = 0, kinds = 0, worstTicks = 0;
 for (const [why, o] of Object.entries(holderKinds)) {
   kinds++;
@@ -50,8 +50,8 @@ for (const why of ["locked", "lock_failed", "no_warden", "cover_failed"]) {
 // The watcher: every way nobody is there, and every way someone is.
 const a0 = (o) => ({ idle: 900, locked: false, asleep: false, up: false, holds: [], ...o });
 const hold = (name, age) => ({ holds: [{ name, age }] });
-const gone = [a0(), a0({ idle: K.AWAY }), a0(hold("Claude", 0)), a0(hold("caffeinate", 60)), a0(hold("Playwright", 5)), a0(hold("coreaudiod", K.HOLD_STALE))];
-const here = [a0({ idle: 10 }), a0({ idle: K.AWAY - 1 }), a0({ locked: true }), a0({ asleep: true }), a0({ up: true }), a0(hold("Dia", 60)), a0(hold("IINA", 3000)), a0(hold("coreaudiod", 60))];
+const gone = [a0(), a0({ idle: K.AWAY }), a0(hold("Claude", 0)), a0(hold("caffeinate", 60)), a0(hold("Playwright", 5)), a0(hold("coreaudiod", K.HOLD_STALE)), a0({ idle: 600 + K.PAST, sleepAfter: 600 })];
+const here = [a0({ idle: 10 }), a0({ idle: K.AWAY - 1 }), a0({ locked: true }), a0({ asleep: true }), a0({ up: true }), a0(hold("Dia", 60)), a0(hold("IINA", 3000)), a0(hold("coreaudiod", 60)), a0({ idle: 310, sleepAfter: 600 }), a0({ since: 3 })];
 const raised = (rs) => rs.filter((r) => awayStep(r).up).length;
 
 const m = (dir, kind, v) => ({ dir, kind, samples: [v] });

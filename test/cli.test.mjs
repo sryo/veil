@@ -111,7 +111,7 @@ test("R8 two ups at once start one veil", async (t) => {
 
 // `veil watch` runs veil.js's real watch loop under osascript; VEIL_READING
 // stands in for what it reads off the Mac, and the veil it raises is the fake one.
-const AWAY = JSON.stringify({ idle: 900, locked: false, asleep: false, holds: [] });
+const AWAY = JSON.stringify({ idle: 900, locked: false, asleep: false, holds: [], sleepAfter: 600 });
 const ups = (home) => { try { return readFileSync(join(home, "log.jsonl"), "utf8").split("\n").filter((l) => l && JSON.parse(l).who === "watch" && JSON.parse(l).ev === "up").length; } catch { return 0; } };
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function watching(home, reading, ms, t, extra = {}) {
@@ -177,6 +177,30 @@ test("R19 watch raises no veil right after an unlock, though the idle counter st
   await watching(home, file, 2500, t);
   assert.equal(existsSync(join(home, "veil.json")), false);
   assert.equal(ups(home), 0);
+});
+
+test("R24 watch --install loads the agent though launchd refuses it at first; a load that keeps failing says so", (t) => {
+  const home = fresh(); t.after(() => cleanup(home));
+  const calls = join(home, "launchctl.log");
+  const extra = { VEIL_AGENTS: home, VEIL_LAUNCHCTL: JSON.stringify(["node", FAKE]), FAKE_LAUNCHCTL: calls, FAKE_LAUNCHCTL_REFUSE: "1" };
+  const r = veil(home, ["watch", "--install", "--json"], extra);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(calls, "utf8").split("\n").filter((l) => l.startsWith("bootstrap ")).length, 2);
+  const bad = veil(home, ["watch", "--install", "--json"], { ...extra, FAKE_LAUNCHCTL_REFUSE: "99" });
+  assert.notEqual(bad.status, 0);
+  assert.equal(JSON.parse(bad.stdout || bad.stderr).code, "launchd");
+});
+
+test("R22 up --let-sleep keeps nothing awake, and the watcher raises its veil that way", async (t) => {
+  const home = fresh(), gone = fresh(); t.after(() => { cleanup(home); cleanup(gone); });
+  const r = veil(home, ["up", "--let-sleep", "--json"]);
+  assert.equal(r.status, 0, r.stderr);
+  const rec = JSON.parse(readFileSync(join(home, "veil.json"), "utf8"));
+  assert.equal(rec.letSleep, true); assert.equal(rec.caffeinate, undefined);
+  assert.match(veil(home, ["status"]).stdout, /display sleeps/);
+  await watching(gone, AWAY, 10000, t);
+  const w = JSON.parse(readFileSync(join(gone, "veil.json"), "utf8"));
+  assert.equal(w.letSleep, true); assert.equal(w.caffeinate, undefined);
 });
 
 test("R15 watch --install loads a launchd agent with full paths; --uninstall removes it", (t) => {

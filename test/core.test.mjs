@@ -153,18 +153,26 @@ test("R10 display ids decode from the buffer's base64", () => {
   assert.deepEqual([...u32s("AgAAAA==")], [2]);
 });
 
-test("the cover's mark creeps: near center, never fast, never still for long", () => {
+test("R23 the cover's mark roams the whole screen: never fast, never still for long, no spot lit for long", () => {
   const { drift } = core();
-  let prev = drift(0), anchor = prev, since = 0, still = 0, fastest = 0;
+  // The room each way on a 1470 x 956 screen, for a mark about 130 x 70.
+  const ax = 650, ay = 420;
+  let prev = drift(0, ax, ay), anchor = prev, since = 0, still = 0, fastest = 0, far = 0, lit = 0, n = 0;
+  assert.ok(Math.hypot(prev.x, prev.y) < 10, "starts at the center");
   for (let t = K.TICK; t < 2 * 3600; t += K.TICK) {
-    const d = drift(t);
-    assert.ok(Math.abs(d.x) <= K.DRIFT && Math.abs(d.y) <= K.DRIFT, `${d.x}, ${d.y} pt from center at ${t} s`);
+    const d = drift(t, ax, ay);
+    assert.ok(Math.abs(d.x) <= ax && Math.abs(d.y) <= ay, `${d.x}, ${d.y} pt from center at ${t} s`);
     fastest = Math.max(fastest, Math.hypot(d.x - prev.x, d.y - prev.y) / K.TICK);
     if (Math.hypot(d.x - anchor.x, d.y - anchor.y) > 1) { anchor = d; since = t; }
     still = Math.max(still, t - since); prev = d;
+    far = Math.max(far, Math.abs(d.x) / ax, Math.abs(d.y) / ay);
+    // The lock's body, about 28 x 34, over the middle of the screen.
+    n++; if (Math.abs(d.x) <= 14 && Math.abs(d.y) <= 17) lit++;
   }
   assert.ok(fastest < 1, `moves ${fastest} pt/s`);
   assert.ok(still < 30, `sits within 1 pt of one spot for ${still} s`);
+  assert.ok(far > 0.5, `gets ${far} of the way to an edge in two hours`);
+  assert.ok(lit / n < 0.05, `the middle is lit ${lit / n} of the time`);
 });
 
 test("a physical display arriving before the first warden reading locks as soon as the warden is ready", () => {
@@ -226,4 +234,22 @@ test("R19 after an unlock or the display coming on, the wait starts over even if
   assert.equal(sawGone(100, r({ locked: true }), 500), 500);
   assert.equal(sawGone(100, r({ asleep: true }), 500), 500);
   assert.equal(sawGone(100, r(), 500), 100);
+});
+
+test("R20 the watcher waits until the display has outstayed its own sleep timer", () => {
+  const { awayStep } = core();
+  const r = (o = {}) => ({ idle: 310, locked: false, asleep: false, up: false, holds: [], sleepAfter: 600, ...o });
+  assert.equal(awayStep(r()).up, false);
+  assert.match(awayStep(r()).why, /sleeps on its own/);
+  assert.equal(awayStep(r({ idle: 600 + K.PAST - 1 })).up, false);
+  assert.equal(awayStep(r({ idle: 600 + K.PAST })).up, true);
+  // A display set never to sleep, or to sleep sooner than the wait, goes by the wait.
+  assert.equal(awayStep(r({ sleepAfter: 0 })).up, true);
+  assert.equal(awayStep(r({ sleepAfter: 120 })).up, true);
+});
+
+test("R21 a veil locks when the display goes to sleep", () => {
+  const o = drive(armed(), [base({ t: 3.1, idle: 2.6, asleep: true })]);
+  assert.deepEqual(kinds(o.acts), ["lock"]);
+  assert.equal(o.acts[0].why, "dark");
 });
