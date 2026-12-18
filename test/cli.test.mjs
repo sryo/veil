@@ -169,6 +169,16 @@ test("R14 a veil that can't come up with nobody there locks the Mac, and the log
   assert.deepEqual(l.filter((e) => e.ev === "lock").map((e) => [e.why, e.dry]), [["raise_failed", "lock"]]);
 });
 
+test("R19 watch raises no veil right after an unlock, though the idle counter still says nobody's there", async (t) => {
+  const home = fresh(); t.after(() => cleanup(home));
+  const file = join(home, "reading.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(AWAY), locked: true }));
+  setTimeout(() => writeFileSync(file, AWAY), 900);
+  await watching(home, file, 2500, t);
+  assert.equal(existsSync(join(home, "veil.json")), false);
+  assert.equal(ups(home), 0);
+});
+
 test("R15 watch --install loads a launchd agent with full paths; --uninstall removes it", (t) => {
   const home = fresh(); t.after(() => cleanup(home));
   const calls = join(home, "launchctl.log");

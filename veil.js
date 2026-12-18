@@ -98,12 +98,16 @@ function holds(text) {
 // Should the watcher raise a veil? r: {idle, locked, asleep, up, holds}. macOS
 // locks by itself once the display sleeps; an unlocked Mac with the display
 // on and nobody at it is what's left, whatever keeps the display on.
+// When the watcher last saw the Mac locked or its display off: `last`, or now.
+function sawGone(last, r, t) { return r.locked || r.asleep ? t : last; }
 function awayStep(r) {
   const no = (why) => ({ up: false, why });
   if (r.locked) return no("the screen is locked");
   if (r.asleep) return no("the display is off");
   if (r.up) return no("a veil is already up");
   if (r.idle < K.AWAY) return no("input " + Math.floor(r.idle) + "s ago");
+  // Waking the display and unlocking don't always reset the idle counter.
+  if (r.since < K.AWAY) return no("locked or dark " + Math.floor(r.since) + "s ago");
   const mine = r.holds.filter((h) => AGENT_HOLDERS.indexOf(h.name) < 0 && h.age < K.HOLD_STALE)[0];
   if (mine) return no(mine.name + " keeps the display on");
   return { up: true, why: "no input for " + Math.floor(r.idle) + "s" };
@@ -172,9 +176,14 @@ function run(argv) {
       const d = pipe.fileHandleForReading.readDataToEndOfFile; t.waitUntilExit;
       return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding)) || "";
     };
-    const fake = env.VEIL_READING ? JSON.parse(env.VEIL_READING) : {};
+    // VEIL_READING is the readings as JSON, or a file of them read every tick.
+    const faked = () => env.VEIL_READING ? JSON.parse(env.VEIL_READING[0] === "/" ? read(env.VEIL_READING) : env.VEIL_READING) : {};
+    // Nothing seen yet counts as long ago: the idle counter alone decides.
+    let gone = now() - K.AWAY;
     const reading = () => {
-      const rec = read(path("veil.json")), r = Object.assign({ idle: idle(), locked: sessionLocked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1, up: false, holds: [] }, fake);
+      const fake = faked(), rec = read(path("veil.json")), r = Object.assign({ idle: idle(), locked: sessionLocked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1, up: false, holds: [] }, fake);
+      gone = sawGone(gone, r, now());
+      if (fake.since === undefined) r.since = now() - gone;
       // The record outlives its veil, and its pid can become someone else's.
       if (rec && alive(JSON.parse(rec).pid)) r.up = / holder /.test(sh("/bin/ps", ["-o", "command=", "-p", String(JSON.parse(rec).pid)]));
       // pmset only once everything cheaper says nobody's there.
@@ -185,7 +194,7 @@ function run(argv) {
     // One try per absence: a veil that couldn't come up isn't retried until the user has been back.
     for (let tried = false; ; delay(Number(env.VEIL_WATCH_TICK) || K.WATCH_TICK)) {
       const r = reading(), d = awayStep(r);
-      if (r.idle < K.AWAY) tried = false;
+      if (r.idle < K.AWAY || r.since < K.AWAY) tried = false;
       if (!d.up || tried) continue;
       tried = true;
       log({ ev: "up", why: d.why });

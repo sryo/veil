@@ -214,3 +214,16 @@ test("R13 nobody there, unlocked, display on and only agents holding it: a veil 
   assert.equal(awayStep(r({ holds: [{ name: "coreaudiod", age: K.HOLD_STALE - 1 }] })).up, false);
   assert.equal(awayStep(r({ holds: [{ name: "coreaudiod", age: K.HOLD_STALE }] })).up, true);
 });
+
+test("R19 after an unlock or the display coming on, the wait starts over even if the idle counter didn't notice", () => {
+  const { awayStep, sawGone } = core();
+  const r = (o = {}) => ({ idle: 1266, locked: false, asleep: false, up: false, holds: [], ...o });
+  assert.equal(awayStep(r({ since: 3 })).up, false);
+  assert.match(awayStep(r({ since: 3 })).why, /locked or dark 3s ago/);
+  assert.equal(awayStep(r({ since: K.AWAY - 1 })).up, false);
+  assert.equal(awayStep(r({ since: K.AWAY })).up, true);
+  // The last moment the watcher saw the Mac locked or its display off.
+  assert.equal(sawGone(100, r({ locked: true }), 500), 500);
+  assert.equal(sawGone(100, r({ asleep: true }), 500), 500);
+  assert.equal(sawGone(100, r(), 500), 100);
+});
