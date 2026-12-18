@@ -46,6 +46,16 @@ test("R12 a real veil takes the keyboard, so the first key lands on the cover", 
   assert.match(SOURCE, /const takeKeys = !dry \|\| env\.VEIL_TAKE_KEYS === "1"/);
 });
 
+test("R18 a real veil hides the cursor, and a dry run that leaves the keyboard alone never does", () => {
+  const hide = SOURCE.slice(SOURCE.indexOf("function hideCursor()"), SOURCE.indexOf("function close()"));
+  assert.match(hide, /if \(!takeKeys \|\| hides\) return;/);
+  assert.match(hide, /SetsCursorInBackground[\s\S]*CGDisplayHideCursor\(\$\.CGMainDisplayID\(\)\)/);
+  assert.match(hide, /log\(\{ ev: "cursor", hidden \}\)/);
+  assert.match(SOURCE, /function close\(\) \{[^\n]*CGDisplayShowCursor/);
+  assert.match(SOURCE, /hideCursor\(\);\n  say\(\{ ok: true, pid/);
+  assert.match(readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8"), /hides the cursor/);
+});
+
 test("live bench keeps the Safari target and only fium can allow a real lock", () => {
   const live = readFileSync(new URL("../bench/live.mjs", import.meta.url), "utf8");
   assert.match(live, /call\("new_tab", \{[^}]*app: "Safari"/);

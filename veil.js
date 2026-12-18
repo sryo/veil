@@ -310,13 +310,31 @@ function run(argv) {
     return "";
   }
   const coverOk = () => !coverFault();
-  function close() { for (const id of Object.keys(wins)) wins[id].w.close; }
+  // A real veil hides the cursor. The system honours a hide only from the app in
+  // front unless the connection sets SetsCursorInBackground (private), and veil
+  // can't count on being in front. `hidden` is the call's answer, not the screen.
+  let hides = 0;
+  function hideCursor() {
+    if (!takeKeys || hides) return;
+    let hidden = false;
+    try {
+      ObjC.bindFunction("CGSMainConnectionID", ["int", []]);
+      ObjC.bindFunction("CGSSetConnectionProperty", ["int", ["int", "int", "id", "id"]]);
+      const cid = $.CGSMainConnectionID();
+      $.CGSSetConnectionProperty(cid, cid, $("SetsCursorInBackground"), $.NSNumber.numberWithBool(true));
+      hidden = Number($.CGDisplayHideCursor($.CGMainDisplayID())) === 0;
+    } catch (e) {}
+    if (hidden) hides++;
+    log({ ev: "cursor", hidden });
+  }
+  function close() { for (const id of Object.keys(wins)) wins[id].w.close; for (; hides > 0; hides--) $.CGDisplayShowCursor($.CGMainDisplayID()); }
 
   cover();
   // WindowServer lists a new window a moment after it's ordered front.
   let ok = false;
   for (let i = 0; i < 20 && !ok; i++) { spin(K.TICK); ok = coverOk(); }
   if (!ok) { const why = coverFault(); close(); say({ ok: false, code: "cover_failed", error: `veil couldn't cover every display (${why}); nothing was locked` }); $.exit(1); }
+  hideCursor();
   say({ ok: true, pid: $.getpid(), covered: Object.keys(wins).map(Number) });
   let s = holderInit({ max: Number(argv[3]), dry }), n = 0, r = null, warden = 0;
   const t0 = now();
