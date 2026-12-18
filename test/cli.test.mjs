@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -107,4 +107,85 @@ test("R8 two ups at once start one veil", async (t) => {
   const rs = await Promise.all([run(), run(), run()]);
   assert.equal(rs.filter((r) => r.code === 0).length, 1, JSON.stringify(rs));
   for (const r of rs.filter((r) => r.code !== 0)) assert.match(r.o.code, /^(already_up|busy)$/);
+});
+
+// `veil watch` runs veil.js's real watch loop under osascript; VEIL_READING
+// stands in for what it reads off the Mac, and the veil it raises is the fake one.
+const AWAY = JSON.stringify({ idle: 900, locked: false, asleep: false, holds: [] });
+const ups = (home) => { try { return readFileSync(join(home, "log.jsonl"), "utf8").split("\n").filter((l) => l && JSON.parse(l).who === "watch" && JSON.parse(l).ev === "up").length; } catch { return 0; } };
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function watching(home, reading, ms, t, extra = {}) {
+  const c = spawn("node", [CLI, "watch"], { env: env(home, { VEIL_READING: reading, VEIL_WATCH_TICK: "0.3", VEIL_DRY: "lock", ...extra }), stdio: "ignore" });
+  t.after(() => { c.kill(); spawnSync("pkill", ["-f", `veil.js watch ${home}`]); });
+  const until = Date.now() + ms;
+  while (Date.now() < until && !existsSync(join(home, "veil.json"))) await wait(100);
+  await wait(1500);
+  const left = () => spawnSync("pgrep", ["-f", `veil.js watch ${home}`], { encoding: "utf8" }).stdout.trim();
+  assert.ok(left(), "the watcher was running");
+  c.kill();
+  await new Promise((ok) => c.on("exit", ok));
+  await wait(200);
+  assert.equal(left(), "", "a watcher outlived veil watch");
+}
+
+test("R14 watch raises one veil while nobody is there, none while someone is or one is up", async (t) => {
+  const gone = fresh(), here = fresh(); t.after(() => { cleanup(gone); cleanup(here); });
+  await watching(gone, AWAY, 10000, t);
+  assert.equal(JSON.parse(veil(gone, ["status", "--json"]).stdout).up, true);
+  assert.equal(ups(gone), 1);
+  await watching(here, JSON.stringify({ ...JSON.parse(AWAY), idle: 5 }), 1500, t);
+  assert.equal(existsSync(join(here, "veil.json")), false);
+  assert.equal(ups(here), 0);
+  // A veil someone else raised is left alone.
+  const up = fresh(); t.after(() => cleanup(up));
+  assert.equal(veil(up, ["up"]).status, 0);
+  const pid = JSON.parse(readFileSync(join(up, "veil.json"), "utf8")).pid;
+  await watching(up, AWAY, 0, t);
+  assert.equal(ups(up), 0);
+  assert.equal(JSON.parse(readFileSync(join(up, "veil.json"), "utf8")).pid, pid);
+});
+
+const logged = (home) => readFileSync(join(home, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.who === "watch");
+
+test("R14 a record left by an old veil, its pid now someone else's, doesn't stop the watcher", async (t) => {
+  const home = fresh(); t.after(() => cleanup(home));
+  const other = spawn("sleep", ["60"]); t.after(() => other.kill());
+  writeFileSync(join(home, "veil.json"), JSON.stringify({ pid: other.pid }));
+  await wait(50);
+  const c = spawn("node", [CLI, "watch"], { env: env(home, { VEIL_READING: AWAY, VEIL_WATCH_TICK: "0.3", VEIL_DRY: "lock" }), stdio: "ignore" });
+  t.after(() => { c.kill(); spawnSync("pkill", ["-f", `veil.js watch ${home}`]); });
+  for (const end = Date.now() + 10000; Date.now() < end && !ups(home);) await wait(100);
+  await wait(1500);
+  assert.equal(ups(home), 1);
+  assert.notEqual(JSON.parse(readFileSync(join(home, "veil.json"), "utf8")).pid, other.pid);
+  assert.equal(logged(home).find((l) => l.ev === "raised").ok, true);
+});
+
+test("R14 a veil that can't come up with nobody there locks the Mac, and the log says why", async (t) => {
+  const home = fresh(); t.after(() => cleanup(home));
+  await watching(home, AWAY, 3000, t, { FAKE_VEIL: "fail" });
+  const l = logged(home);
+  assert.equal(l.find((e) => e.ev === "raised").code, "cover_failed");
+  assert.deepEqual(l.filter((e) => e.ev === "lock").map((e) => [e.why, e.dry]), [["raise_failed", "lock"]]);
+});
+
+test("R15 watch --install loads a launchd agent with full paths; --uninstall removes it", (t) => {
+  const home = fresh(); t.after(() => cleanup(home));
+  const calls = join(home, "launchctl.log");
+  const extra = { VEIL_AGENTS: home, VEIL_LAUNCHCTL: JSON.stringify(["node", FAKE]), FAKE_LAUNCHCTL: calls };
+  const r = veil(home, ["watch", "--install", "--json"], extra);
+  assert.equal(r.status, 0, r.stderr);
+  const plist = JSON.parse(r.stdout).plist;
+  assert.equal(plist, join(home, "veil.watch.plist"));
+  const xml = readFileSync(plist, "utf8");
+  for (const s of ["<string>veil.watch</string>", "<string>/usr/bin/osascript</string>", `<string>${CLI}</string>`, `<string>${CLI.replace(/mjs$/, "js")}</string>`, "<key>RunAtLoad</key>", "<key>KeepAlive</key>", "<key>AbandonProcessGroup</key>"]) assert.ok(xml.includes(s), s);
+  assert.doesNotMatch(xml, /LaunchDaemons|UserName/);
+  // node by the path a version upgrade keeps, not the versioned one behind it.
+  const node = xml.match(/<string>([^<]*\/node)<\/string>/)[1];
+  assert.equal(realpathSync(node), process.execPath);
+  if (realpathSync("/opt/homebrew/bin/node") === process.execPath) assert.equal(node, "/opt/homebrew/bin/node");
+  assert.match(readFileSync(calls, "utf8"), new RegExp(`bootstrap gui/${process.getuid()} ${plist}\\n$`));
+  assert.equal(veil(home, ["watch", "--uninstall", "--json"], extra).status, 0);
+  assert.equal(existsSync(plist), false);
+  assert.match(readFileSync(calls, "utf8"), new RegExp(`bootout gui/${process.getuid()}/veil.watch\\n$`));
 });

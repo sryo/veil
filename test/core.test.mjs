@@ -180,3 +180,37 @@ test("a physical display arriving before the first warden reading locks as soon 
   const end = drive(o.s, [base({ t: 0.4, displays, locked: true })]);
   assert.deepEqual(kinds(end.acts), ["close", "exit"]);
 });
+
+// `pmset -g assertions` at 22:20 on 2026-12-17: nobody at the Mac since 22:06,
+// the display kept on by the Claude app's momentary captures.
+const PMSET = `Listed by owning process:
+   pid 22302(Claude): [0x000260aa0001a293] 165:18:45 NoIdleSleepAssertion named: "Electron"
+   pid 22302(Claude): [0x00000005000086da] 00:00:00 NoDisplaySleepAssertion named: "Capturing"
+   pid 34464(caffeinate): [0x00000005000083a3] 00:02:10 PreventUserIdleDisplaySleep named: "caffeinate command-line tool"
+   pid 99350(Playwright): [0x000000050000a32a] 00:00:04 PreventUserIdleDisplaySleep named: "Screen Wake Lock"
+   pid 757(coreaudiod): [0x000a6c780001a07f] 24:32:00 PreventUserIdleDisplaySleep named: "com.apple.audio.context446699.preventuseridledisplaysleep"
+   pid 545(powerd): [0x000a70f30010873f] 00:00:33 InternalPreventDisplaySleep named: "com.apple.powermanagement.delayDisplayOff"`;
+const DIA = '\n   pid 80632(Dia): [0x000000050000a094] 00:01:00 NoDisplaySleepAssertion named: "Video Wake Lock"';
+
+test("R13 nobody there, unlocked, display on and only agents holding it: a veil comes up", () => {
+  const { awayStep, holds } = core();
+  assert.deepEqual(JSON.parse(JSON.stringify(holds(PMSET))).map((h) => h.name), ["Claude", "caffeinate", "Playwright", "coreaudiod"]);
+  const r = (o = {}) => ({ idle: 840, locked: false, asleep: false, up: false, holds: holds(PMSET), ...o });
+  assert.equal(awayStep(r()).up, true);
+  assert.match(awayStep(r()).why, /no input for 840s/);
+  for (const [o, why] of [
+    [{ idle: 10 }, /input 10s ago/],
+    [{ idle: K.AWAY - 1 }, /input/],
+    [{ locked: true }, /locked/],
+    [{ asleep: true }, /display is off/],
+    [{ up: true }, /already up/],
+    [{ holds: holds(PMSET + DIA) }, /Dia keeps the display on/],
+  ]) {
+    const d = awayStep(r(o));
+    assert.equal(d.up, false, JSON.stringify(o));
+    assert.match(d.why, why);
+  }
+  // A display hold nobody has touched in three hours isn't someone watching.
+  assert.equal(awayStep(r({ holds: [{ name: "coreaudiod", age: K.HOLD_STALE - 1 }] })).up, false);
+  assert.equal(awayStep(r({ holds: [{ name: "coreaudiod", age: K.HOLD_STALE }] })).up, true);
+});

@@ -2,10 +2,12 @@
 // FAKE_VEIL: "ok" (default), "fail" (the holder answers ok:false), "mute"
 // (no answer). Once up it stays alive until killed; the holder ends like
 // veil.js when HOME/down appears, writing HOME/exit.json.
-import { writeFileSync, existsSync } from "node:fs";
+import { writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 const [mode, home, a2] = process.argv.slice(2);
 const how = process.env.FAKE_VEIL || "ok";
+// As `launchctl`: FAKE_LAUNCHCTL names the file its arguments are appended to.
+if (process.env.FAKE_LAUNCHCTL) { appendFileSync(process.env.FAKE_LAUNCHCTL, process.argv.slice(2).join(" ") + "\n"); process.exit(0); }
 const say = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 if (mode === "holder") {
   if (how === "fail") { say({ ok: false, code: "cover_failed", error: "a display could not be covered" }); process.exit(1); }

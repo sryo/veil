@@ -3,7 +3,7 @@
 //   node bench/run.mjs
 import { core } from "../test/helpers/core.mjs";
 import { save } from "./stamp.mjs";
-const { holderStep, wardenStep, holderInit, wardenInit, K } = core();
+const { holderStep, wardenStep, holderInit, wardenInit, awayStep, K } = core();
 
 const D = [{ id: 1, loft: false, mirrorOf: 0 }];
 const r0 = (o) => ({ t: 0, idle: 5, displays: D, covered: [1], coverOk: true, ownerAlive: true, wardenAlive: true, down: false, locked: false, ...o });
@@ -47,6 +47,13 @@ for (const why of ["locked", "lock_failed", "no_warden", "cover_failed"]) {
   wardenLocksAfterClean += out.acts.filter((a) => a.kind === "lock").length;
 }
 
+// The watcher: every way nobody is there, and every way someone is.
+const a0 = (o) => ({ idle: 900, locked: false, asleep: false, up: false, holds: [], ...o });
+const hold = (name, age) => ({ holds: [{ name, age }] });
+const gone = [a0(), a0({ idle: K.AWAY }), a0(hold("Claude", 0)), a0(hold("caffeinate", 60)), a0(hold("Playwright", 5)), a0(hold("coreaudiod", K.HOLD_STALE))];
+const here = [a0({ idle: 10 }), a0({ idle: K.AWAY - 1 }), a0({ locked: true }), a0({ asleep: true }), a0({ up: true }), a0(hold("Dia", 60)), a0(hold("IINA", 3000)), a0(hold("coreaudiod", 60))];
+const raised = (rs) => rs.filter((r) => awayStep(r).up).length;
+
 const m = (dir, kind, v) => ({ dir, kind, samples: [v] });
 save("run", {
   "windows left after a lock": m("lower", "quality", ok.left),
@@ -58,4 +65,6 @@ save("run", {
   "triggers that lock": m("higher", "quality", locks),
   "triggers missed": m("lower", "quality", kinds - locks),
   "ticks from trigger to lock request": m("lower", "quality", worstTicks),
+  "absences the watcher misses": m("lower", "quality", gone.length - raised(gone)),
+  "veils the watcher raises with someone there": m("lower", "quality", raised(here)),
 });

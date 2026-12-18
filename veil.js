@@ -1,6 +1,7 @@
 // veil's holder and warden, run as
 //   osascript -l JavaScript veil.js holder HOME OWNER MAXSECS
 //   osascript -l JavaScript veil.js warden HOME HOLDERPID MAXSECS
+//   osascript -l JavaScript veil.js watch HOME NODE CLI [once]
 //   osascript -l JavaScript veil.js selftest
 // The holder covers every physical display and locks the Mac on the first
 // input once armed, or on any other trigger; the warden locks if the holder
@@ -18,7 +19,12 @@ const K = {
   MAX_GRACE: 5,       // seconds past the time limit before the warden steps in
   INPUT_EPS: 0.05,    // an idle counter drop smaller than this is noise
   DRIFT: 40,          // points the cover's mark wanders from center, each way
+  AWAY: 300,          // seconds of no input before the watcher takes the user for gone
+  WATCH_TICK: 15,     // seconds between the watcher's readings
+  HOLD_STALE: 10800,  // a display hold this old is a forgotten tab, not someone watching
 };
+// What agents hold the display with; any other holder is the user's (a video, a call).
+const AGENT_HOLDERS = ["caffeinate", "Claude", "Playwright"];
 // Under 1, so WindowServer doesn't count pages under it as covered (they'd
 // stop painting and refuse trusted clicks); 0.001 of a pixel rounds to black.
 const ALPHA = 0.999;
@@ -82,6 +88,27 @@ function uncovered(r) {
   return r.displays.filter((d) => !d.loft && r.covered.indexOf(d.id) < 0 && !(d.mirrorOf && r.covered.indexOf(d.mirrorOf) >= 0)).map((d) => d.id);
 }
 
+// Who keeps the display awake, from `pmset -g assertions`: [{name, age in seconds}].
+function holds(text) {
+  const out = [], re = /pid \d+\(([^)]*)\): \[[^\]]*\] (\d+):(\d+):(\d+) (?:PreventUserIdleDisplaySleep|NoDisplaySleepAssertion) /g;
+  for (let m; (m = re.exec(text));) out.push({ name: m[1], age: m[2] * 3600 + m[3] * 60 + Number(m[4]) });
+  return out;
+}
+
+// Should the watcher raise a veil? r: {idle, locked, asleep, up, holds}. macOS
+// locks by itself once the display sleeps; an unlocked Mac with the display
+// on and nobody at it is what's left, whatever keeps the display on.
+function awayStep(r) {
+  const no = (why) => ({ up: false, why });
+  if (r.locked) return no("the screen is locked");
+  if (r.asleep) return no("the display is off");
+  if (r.up) return no("a veil is already up");
+  if (r.idle < K.AWAY) return no("input " + Math.floor(r.idle) + "s ago");
+  const mine = r.holds.filter((h) => AGENT_HOLDERS.indexOf(h.name) < 0 && h.age < K.HOLD_STALE)[0];
+  if (mine) return no(mine.name + " keeps the display on");
+  return { up: true, why: "no input for " + Math.floor(r.idle) + "s" };
+}
+
 function wardenInit(o) { return { phase: "watching", t0: null, max: o.max, lockAt: 0, pmset: false }; }
 
 // r: {t, holderAlive, beatAge, exitReason (the holder's own, or null), locked}.
@@ -136,6 +163,39 @@ function run(argv) {
   const pmset = () => { log({ ev: "pmset", dry }); if (!dry) $.NSTask.launchedTaskWithLaunchPathArguments("/usr/bin/pmset", $(["displaysleepnow"])); };
   const locked = () => lockedByDry || (!dry && sessionLocked());
 
+  if (mode === "watch") {
+    // Runs a command to its end and returns what it printed.
+    const sh = (bin, args) => {
+      const t = $.NSTask.alloc.init, pipe = $.NSPipe.pipe;
+      t.launchPath = bin; t.arguments = $(args); t.standardOutput = pipe; t.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+      try { t.launch; } catch (e) { return ""; }
+      const d = pipe.fileHandleForReading.readDataToEndOfFile; t.waitUntilExit;
+      return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding)) || "";
+    };
+    const fake = env.VEIL_READING ? JSON.parse(env.VEIL_READING) : {};
+    const reading = () => {
+      const rec = read(path("veil.json")), r = Object.assign({ idle: idle(), locked: sessionLocked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1, up: false, holds: [] }, fake);
+      // The record outlives its veil, and its pid can become someone else's.
+      if (rec && alive(JSON.parse(rec).pid)) r.up = / holder /.test(sh("/bin/ps", ["-o", "command=", "-p", String(JSON.parse(rec).pid)]));
+      // pmset only once everything cheaper says nobody's there.
+      if (awayStep(r).up && !fake.holds) r.holds = holds(sh("/usr/bin/pmset", ["-g", "assertions"]));
+      return r;
+    };
+    if (argv[4] === "once") { const r = reading(); return JSON.stringify(Object.assign(r, awayStep(r))); }
+    // One try per absence: a veil that couldn't come up isn't retried until the user has been back.
+    for (let tried = false; ; delay(Number(env.VEIL_WATCH_TICK) || K.WATCH_TICK)) {
+      const r = reading(), d = awayStep(r);
+      if (r.idle < K.AWAY) tried = false;
+      if (!d.up || tried) continue;
+      tried = true;
+      log({ ev: "up", why: d.why });
+      let o; try { o = JSON.parse(sh(argv[2], [argv[3], "up", "--json"])); } catch (e) { o = { ok: false, code: "no_answer" }; }
+      log({ ev: "raised", ok: !!o.ok, code: o.code });
+      // Nobody is there and the cover didn't come up: failing means locking.
+      if (!o.ok && o.code !== "already_up" && o.code !== "busy") lock("raise_failed");
+    }
+  }
+
   if (mode === "warden") {
     const holder = Number(argv[2]);
     write(path("warden.json"), JSON.stringify({ pid: $.getpid() }));
@@ -159,7 +219,7 @@ function run(argv) {
     }
   }
 
-  if (mode !== "holder") { say({ ok: false, code: "usage", error: "veil.js holder|warden|selftest" }); $.exit(2); }
+  if (mode !== "holder") { say({ ok: false, code: "usage", error: "veil.js holder|warden|watch|selftest" }); $.exit(2); }
   const owner = Number(argv[2]);
   $.NSApplication.sharedApplication.setActivationPolicy(1);
   const level = Number($.CGShieldingWindowLevel()) + 1;

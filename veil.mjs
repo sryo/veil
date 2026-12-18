@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // veil: cover every screen and lock the Mac on the first touch. Starts the
 // holder and the warden (veil.js under osascript), keeps them in
-// $VEIL_HOME/veil.json, and asks the holder to lock for `veil down`.
+// $VEIL_HOME/veil.json, and asks the holder to lock for `veil down`. `veil
+// watch` runs veil.js's watcher, which raises a veil once nobody is there.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,12 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.VEIL_HOME || join(homedir(), "Library", "Application Support", "veil");
 const OSA = process.env.VEIL_OSA ? JSON.parse(process.env.VEIL_OSA) : ["osascript", "-l", "JavaScript", join(ROOT, "veil.js")];
 const CAFF = process.env.VEIL_CAFFEINATE ? JSON.parse(process.env.VEIL_CAFFEINATE) : ["caffeinate", "-d", "-i", "-w"];
+// The watcher under launchd: one osascript, told where node and this file are
+// (launchd's PATH has neither).
+// node by a path on PATH that leads to this one, which an upgrade keeps.
+const NODE = (process.env.PATH || "").split(":").map((d) => join(d, "node")).find((p) => { try { return realpathSync(p) === process.execPath; } catch { return false; } }) || process.execPath;
+const WATCH = ["/usr/bin/osascript", "-l", "JavaScript", join(ROOT, "veil.js"), "watch", HOME, NODE, fileURLToPath(import.meta.url)];
+const LABEL = "veil.watch";
 const WAIT_MS = Number(process.env.VEIL_WAIT_MS || 5000);
 const REC = join(HOME, "veil.json");
 const args = process.argv.slice(2);
@@ -111,8 +118,39 @@ async function down() {
   fail(why, `veil didn't lock (${why}): macOS didn't lock the screen, so the cover is gone; lock it with the menu's Lock Screen`);
 }
 
+function watch() {
+  const plist = join(process.env.VEIL_AGENTS || join(homedir(), "Library", "LaunchAgents"), `${LABEL}.plist`);
+  const ctl = process.env.VEIL_LAUNCHCTL ? JSON.parse(process.env.VEIL_LAUNCHCTL) : ["launchctl"];
+  const launchctl = (...a) => spawnSync(ctl[0], [...ctl.slice(1), ...a], { encoding: "utf8" });
+  const gui = `gui/${process.getuid()}`;
+  if (args.includes("--uninstall")) {
+    launchctl("bootout", `${gui}/${LABEL}`);
+    rmSync(plist, { force: true });
+    out({ ok: true, plist }, "veil no longer comes up on its own.");
+  }
+  if (args.includes("--install")) {
+    mkdirSync(dirname(plist), { recursive: true });
+    const strings = WATCH.map((s) => `<string>${s.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</string>`).join("");
+    writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>${LABEL}</string><key>ProgramArguments</key><array>${strings}</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>AbandonProcessGroup</key><true/><key>LimitLoadToSessionType</key><string>Aqua</string></dict></plist>\n`);
+    launchctl("bootout", `${gui}/${LABEL}`);
+    const r = launchctl("bootstrap", gui, plist);
+    if (r.status !== 0) fail("launchd", `launchd refused ${plist}: ${(r.stderr || "").trim()}; run launchctl bootstrap ${gui} ${plist}`);
+    out({ ok: true, plist }, `veil now comes up on its own after 5 minutes with nobody at this Mac (${plist}).`);
+  }
+  if (!args.includes("--once")) {
+    // In the foreground the watcher ends with this process.
+    const c = spawn(WATCH[0], WATCH.slice(1), { stdio: "inherit" });
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => c.kill());
+    return c.on("exit", (code) => process.exit(code ?? 1));
+  }
+  const r = spawnSync(WATCH[0], [...WATCH.slice(1), "once"], { encoding: "utf8" });
+  let o; try { o = JSON.parse(r.stdout); } catch { fail("watch_failed", "the watcher couldn't read this Mac; run veil watch --once again"); }
+  out(o, o.up ? `away: ${o.why}; a veil would come up` : `no veil: ${o.why}`);
+}
+
 const cmd = args[0];
 if (cmd === "up") await up();
 else if (cmd === "status") status();
 else if (cmd === "down") await down();
-else fail("usage", "usage: veil up [--owner <pid>] [--max <minutes>] | status | down  [--json]", 2);
+else if (cmd === "watch") watch();
+else fail("usage", "usage: veil up [--owner <pid>] [--max <minutes>] | status | down | watch [--once | --install | --uninstall]  [--json]", 2);

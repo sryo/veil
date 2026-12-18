@@ -16,9 +16,12 @@ veil up --owner 123 # also lock when process 123 (the agent's task) ends
 veil up --max 60    # lock after 60 minutes at the latest (the default is 120)
 veil status         # whether a veil is up, and since when
 veil down           # lock the Mac now
+veil watch --install   # from now on, veil comes up on its own once you've been gone 5 minutes
+veil watch --once      # what it sees right now, and whether a veil would come up
+veil watch --uninstall # stop that
 ```
 
-An agent you tell "I'm leaving" can run `veil up --owner <its pid>` itself.
+An agent you tell "I'm leaving" can run `veil up --owner <its pid>` itself. With `veil watch --install` you don't have to say it: after 5 minutes without a key, click or move, with the Mac unlocked and the screen on, a veil comes up. A video or a call of yours keeps it down.
 
 ## What it never does
 - It never unlocks your Mac. You come back to macOS's own lock screen and your password or Touch ID, as always.
@@ -27,6 +30,7 @@ An agent you tell "I'm leaving" can run `veil up --owner <its pid>` itself.
 
 ## Known gaps
 - veil comes to the front while it's up, so a key, click or mouse move only reaches the cover.
+- With the watcher installed, 5 minutes of reading without touching anything brings the veil up, and your next touch locks the Mac.
 - If the agent brings a window to the front or moves the real pointer, that counts as a touch and locks the Mac. perch's background clicks and presses don't.
 
 ## Works with

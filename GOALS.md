@@ -3,6 +3,7 @@
 ## What veil is for
 You sometimes leave your Mac unlocked on purpose, with `caffeinate`, so an agent can keep driving your own signed-in apps (perch in your browser) while you're away. Nothing covers the screen or locks the Mac behind you. veil covers every screen and locks the Mac the moment someone touches it, or when the agent's task ends. It has to beat leaving the Mac bare (anyone walking by sees and uses everything), locking it yourself (the agent's background clicks and screenshots stop), and tools that also unlock the Mac without a password (a backdoor in the login policy).
 - Someone who runs agents through perch on their own Mac; job: "step away for an hour while the agent works, and nobody can use or read my Mac"; starts with an unlocked Mac and a running agent; gives up when it locks them out, or when the agent stops working under it (guessed)
+- You, walking off without telling anyone while agents keep the screen awake; job: "the Mac covers itself"; gives up when it covers the screen while you're still reading it (guessed)
 - The agent itself, told "I'm leaving"; job: put veil up tied to its own task; starts with its pid; gives up when `veil up` needs a permission it can't get (guessed)
 
 ## Never traded
@@ -17,6 +18,7 @@ When two goals conflict, the higher one wins.
 2. **Locks on the first touch.** Every physical screen is covered. A key, click or mouse move, the agent's task ending, a screen added, the cover failing, the time limit, or either veil process dying locks the Mac fast.
 3. **Out of the agent's way.** Under the veil a page keeps painting at full rate, and perch's background clicks, presses and screenshots still land; the agent's own background input never trips it.
 4. **Cheap.** Little memory and CPU while it waits; up in about a second.
+5. **Up when you forget.** With the watcher installed, a Mac left unlocked with the screen on and nobody at it for 5 minutes gets a veil, whatever keeps the screen on; your own video or call, a locked screen or a veil already up doesn't.
 
 ## How we know
 | Goal | Metric | Where | Run |
@@ -28,6 +30,8 @@ When two goals conflict, the higher one wins.
 | 2 | on a loft: seconds until the warden locks for a stalled and a killed holder | `bench/live.mjs` | live: `node bench/live.mjs` |
 | 3 | on a loft under the veil: page visible, frames per second, trusted clicks and presses that hit, idle-counter resets from the agent's input, foreground app changes | `bench/live.mjs` | live: `node bench/live.mjs` |
 | 4 | holder memory, CPU seconds per minute, `veil up` time | `bench/live.mjs` | live: `node bench/live.mjs` |
+| 5 | readings with nobody there that raise a veil, and with someone there that do (fake world) | `bench/run.mjs` | `node bench/run.mjs` |
+| 5 | `veil watch` raises one veil while away and none while present; `--install` and `--uninstall` load and remove the launchd agent; `--once` reads the real Mac | `test/cli.test.mjs`, `test/contract.test.mjs` | `node --test test/cli.test.mjs test/contract.test.mjs` |
 
 Caps: `all=ask quality=hard time=ask+10% loc=ask+10% bytes=ask+10%`
 

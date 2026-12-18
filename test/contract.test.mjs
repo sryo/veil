@@ -51,3 +51,19 @@ test("live bench keeps the Safari target and only fium can allow a real lock", (
   assert.match(live, /call\("new_tab", \{[^}]*app: "Safari"/);
   assert.match(live, /const away = spawnSync\("fium", \["away"\]\).status === 0;/);
 });
+
+test("R16 watch --once reads this Mac and says what it would do, raising nothing", () => {
+  const cli = new URL("../veil.mjs", import.meta.url).pathname;
+  const o = JSON.parse(execFileSync("node", [cli, "watch", "--once", "--json"], { encoding: "utf8", timeout: 20000, env: { ...process.env, VEIL_HOME: "/nonexistent/veil" } }));
+  assert.equal(typeof o.idle, "number");
+  assert.equal(typeof o.up, "boolean");
+  assert.ok(o.why);
+  assert.ok(Array.isArray(o.holds));
+});
+
+test("R17 the README and the goals say veil also comes up on its own", () => {
+  const doc = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  assert.match(doc("README.md"), /veil watch --install/);
+  assert.match(doc("GOALS.md"), /\| 5 \|[^\n]*watch/);
+  assert.match(doc("AGENTS.md"), /awayStep/);
+});
