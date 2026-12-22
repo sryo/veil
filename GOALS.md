@@ -30,6 +30,7 @@ When two goals conflict, the higher one wins.
 | 2 | on a loft: seconds until the warden locks for a stalled and a killed holder | `bench/live.mjs` | live: `node bench/live.mjs` |
 | 3 | on a loft under the veil: page visible, frames per second, trusted clicks and presses that hit, idle-counter resets from the agent's input, foreground app changes | `bench/live.mjs` | live: `node bench/live.mjs` |
 | 4 | holder memory, CPU seconds per minute, `veil up` time | `bench/live.mjs` | live: `node bench/live.mjs` |
+| 4 | lines of code in veil, comments left out | `veil.mjs`, `veil.js` | `cat veil.mjs veil.js \| grep -vcE '^[[:space:]]*(//\|/?[*]\|$)'` |
 | 5 | readings with nobody there that raise a veil, and with someone there that do (fake world) | `bench/run.mjs` | `node bench/run.mjs` |
 | 5 | `veil watch` raises one veil while away and none while present; `--install` and `--uninstall` load and remove the launchd agent; `--once` reads the real Mac | `test/cli.test.mjs`, `test/contract.test.mjs` | `node --test test/cli.test.mjs test/contract.test.mjs` |
 
