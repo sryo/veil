@@ -14,14 +14,18 @@ if (process.env.FAKE_LAUNCHCTL) {
   if (process.argv[2] === "bootstrap" && seen <= Number(process.env.FAKE_LAUNCHCTL_REFUSE || 0)) { process.stderr.write("Bootstrap failed: 5: Input/output error\n"); process.exit(5); }
   process.exit(0);
 }
+// A run killed midway cleans nothing up, so the fake ends with its home, or after five minutes.
+const mortal = () => { if (!existsSync(home)) process.exit(0); };
+setTimeout(() => process.exit(0), Number(process.env.FAKE_LIFE_MS || 300000)).unref();
 const say = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 if (mode === "holder") {
   if (how === "fail") { say({ ok: false, code: "cover_failed", error: "a display could not be covered" }); process.exit(1); }
   if (how === "ok") say({ ok: true, pid: process.pid, covered: [1] });
   setInterval(() => {
+    mortal();
     if (existsSync(join(home, "down"))) { writeFileSync(join(home, "exit.json"), JSON.stringify({ why: process.env.FAKE_EXIT || "locked" })); process.exit(0); }
   }, 20);
 } else {
   if (how !== "mute") { writeFileSync(join(home, "warden.json"), JSON.stringify({ pid: process.pid })); say({ ok: true, pid: process.pid }); }
-  setInterval(() => { try { process.kill(Number(a2), 0); } catch { process.exit(0); } }, 20);
+  setInterval(() => { mortal(); try { process.kill(Number(a2), 0); } catch { process.exit(0); } }, 20);
 }
