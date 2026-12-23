@@ -124,6 +124,29 @@ test("R5 a stalled holder is killed, then the Mac locks", () => {
   assert.deepEqual(kinds(o.acts), ["kill", "lock"]);
 });
 
+// A loft coming up or going keeps AppKit, and so the holder, busy for over a second.
+test("R5 a holder busy with a loft that just came or went isn't stalled", () => {
+  const late = K.BEAT_STALE + 0.1;
+  for (const [was, is] of [["", "7"], ["7", ""], ["7", "7,8"]]) {
+    const o = wdrive(wardenInit({ max: 7200 }), [w({ lofts: was }), w({ t: 3, lofts: is }), w({ t: 3 + late, lofts: is, beatAge: late, idle: 60 }), w({ t: 5, lofts: is, idle: 60 })]);
+    assert.deepEqual(kinds(o.acts), []);
+  }
+});
+
+test("R5 a loft's grace ends at the first input, at LOFT_BUSY, and for a holder that hangs later", () => {
+  const late = K.BEAT_STALE + 0.1, up = [w({ lofts: "" }), w({ t: 3, lofts: "7" })];
+  for (const r of [w({ t: 3 + late, lofts: "7", beatAge: late, idle: 0.2 }), w({ t: 3 + K.LOFT_BUSY + 0.1, lofts: "7", beatAge: K.LOFT_BUSY + 0.1, idle: 60 }), w({ t: 20, lofts: "7", beatAge: late, idle: 60 })]) {
+    const o = wdrive(wardenInit({ max: 7200 }), [...up, r]);
+    assert.deepEqual(kinds(o.acts), ["kill", "lock"]);
+    assert.equal(o.acts[1].why, "holder_stalled");
+  }
+});
+
+test("R5 a loft already up when the warden starts gives no grace", () => {
+  const o = wdrive(wardenInit({ max: 7200 }), [w({ lofts: "7" }), w({ t: 3, lofts: "7", beatAge: K.BEAT_STALE + 0.1, idle: 60 })]);
+  assert.deepEqual(kinds(o.acts), ["kill", "lock"]);
+});
+
 test("R5 past the time limit the warden kills the holder and locks", () => {
   const o = wdrive(wardenInit({ max: 60 }), [w(), w({ t: 1 + 60 + K.MAX_GRACE + 0.1 })]);
   assert.deepEqual(kinds(o.acts), ["kill", "lock"]);

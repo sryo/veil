@@ -14,6 +14,7 @@ const K = {
   ARM_IDLE: 2,        // seconds of no input before input counts as a touch
   PARTNER_WAIT: 5,    // seconds the holder waits for its warden and its cover
   BEAT_STALE: 1.5,    // seconds without a holder heartbeat before the warden acts
+  LOFT_BUSY: 5,       // seconds a loft coming or going may keep the holder busy instead
   PMSET_AFTER: 1,     // seconds after the lock request before the fallback
   LOCK_WAIT: 3,       // seconds a lock has to take before the cover drops
   MAX_GRACE: 5,       // seconds past the time limit before the warden steps in
@@ -124,9 +125,9 @@ function awayStep(r) {
   return { up: true, why: "no input for " + Math.floor(r.idle) + "s" };
 }
 
-function wardenInit(o) { return { phase: "watching", t0: null, max: o.max, lockAt: 0, pmset: false }; }
+function wardenInit(o) { return { phase: "watching", t0: null, max: o.max, lockAt: 0, pmset: false, lofts: null, loftAt: -Infinity }; }
 
-// r: {t, holderAlive, beatAge, exitReason (the holder's own, or null), locked}.
+// r: {t, holderAlive, beatAge, idle, lofts (their ids), exitReason (the holder's own, or null), locked}.
 function wardenStep(s, r) {
   s = Object.assign({}, s);
   const act = [];
@@ -135,7 +136,12 @@ function wardenStep(s, r) {
   if (s.t0 === null) s.t0 = r.t;
   if (s.phase === "locking") return awaitLock(s, r, act, end);
   if (r.exitReason || (r.locked && !r.holderAlive)) { end(r.exitReason || "locked"); return { s, act }; }
-  const stalled = r.holderAlive && r.beatAge > K.BEAT_STALE;
+  if (s.lofts !== null && r.lofts !== s.lofts) s.loftAt = r.t;
+  s.lofts = r.lofts;
+  // AppKit holds the holder for over a second while a loft comes or goes. Until
+  // it's back the warden watches for it: input since its last beat ends the grace.
+  const busy = r.t - s.loftAt <= K.LOFT_BUSY && r.idle >= r.beatAge;
+  const stalled = r.holderAlive && r.beatAge > K.BEAT_STALE && !busy;
   const late = r.holderAlive && r.t - s.t0 >= s.max + K.MAX_GRACE;
   if (!r.holderAlive || stalled || late) {
     if (r.holderAlive) act.push({ kind: "kill" });
@@ -218,14 +224,14 @@ function run(argv) {
     const holder = Number(argv[2]);
     write(path("warden.json"), JSON.stringify({ pid: $.getpid() }));
     say({ ok: true, pid: $.getpid() });
-    let s = wardenInit({ max: Number(argv[3]) }), n = 0, beat = now();
+    let s = wardenInit({ max: Number(argv[3]) }), n = 0, beat = now(), lofts = "";
     for (;;) {
-      // Whether the holder lives, every tick; its beat and the lock every third,
+      // Whether the holder lives, every tick; its beat, the lofts and the lock every third,
       // and its exit note as soon as it's gone.
       const holderAlive = alive(holder), slow = n++ % 3 === 0 || !holderAlive || s.phase === "locking";
-      if (slow) beat = Number(read(path("beat")) || beat);
+      if (slow) { beat = Number(read(path("beat")) || beat); lofts = displays().filter((d) => d.loft).map((d) => d.id).join(); }
       const ex = holderAlive ? "" : read(path("exit.json"));
-      const r = { t: now(), holderAlive, beatAge: now() - beat, exitReason: ex ? JSON.parse(ex).why : null, locked: slow ? locked() : false };
+      const r = { t: now(), holderAlive, beatAge: now() - beat, idle: idle(), lofts, exitReason: ex ? JSON.parse(ex).why : null, locked: slow ? locked() : false };
       const o = wardenStep(s, r); s = o.s;
       for (const a of o.act) {
         if (a.kind === "kill") { log({ ev: "kill", pid: holder }); $.kill(holder, 9); }
