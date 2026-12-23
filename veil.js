@@ -32,6 +32,14 @@ const ALPHA = 0.999;
 
 function holderInit(o) { return { phase: "starting", t0: null, lastIdle: null, max: o.max, dry: o.dry || "", lockAt: 0, pmset: false }; }
 
+// A lock was asked for: ends once it took or had LOCK_WAIT to, with the fallback between.
+function awaitLock(s, r, act, end) {
+  if (r.locked) end("locked");
+  else if (r.t - s.lockAt >= K.LOCK_WAIT - 1e-9) end("lock_failed");
+  else if (!s.pmset && r.t - s.lockAt >= K.PMSET_AFTER - 1e-9) { s.pmset = true; act.push({ kind: "pmset" }); }
+  return { s, act };
+}
+
 // One reading in, the state and the actions out. r: {t, idle, displays:
 // [{id, loft, mirrorOf}], covered, coverOk, ownerAlive, wardenAlive (null:
 // not seen yet), down, locked, asleep}.
@@ -43,12 +51,7 @@ function holderStep(s, r) {
   if (s.t0 === null) s.t0 = r.t;
   const prev = s.lastIdle;
   s.lastIdle = r.idle;
-  if (s.phase === "locking") {
-    if (r.locked) end("locked");
-    else if (r.t - s.lockAt >= K.LOCK_WAIT - 1e-9) end("lock_failed");
-    else if (!s.pmset && r.t - s.lockAt >= K.PMSET_AFTER - 1e-9) { s.pmset = true; act.push({ kind: "pmset" }); }
-    return { s, act };
-  }
+  if (s.phase === "locking") return awaitLock(s, r, act, end);
   if (r.locked) { end("locked"); return { s, act }; }
   if (s.phase === "starting") {
     if (!r.wardenAlive || !r.coverOk) {
@@ -127,14 +130,11 @@ function wardenInit(o) { return { phase: "watching", t0: null, max: o.max, lockA
 function wardenStep(s, r) {
   s = Object.assign({}, s);
   const act = [];
+  const end = (why) => { act.push({ kind: "exit", why }); s.phase = "done"; };
   if (s.phase === "done") return { s, act };
   if (s.t0 === null) s.t0 = r.t;
-  if (s.phase === "locking") {
-    if (r.locked || r.t - s.lockAt >= K.LOCK_WAIT - 1e-9) { act.push({ kind: "exit", why: r.locked ? "locked" : "lock_failed" }); s.phase = "done"; }
-    else if (!s.pmset && r.t - s.lockAt >= K.PMSET_AFTER - 1e-9) { s.pmset = true; act.push({ kind: "pmset" }); }
-    return { s, act };
-  }
-  if (r.exitReason || (r.locked && !r.holderAlive)) { act.push({ kind: "exit", why: r.exitReason || "locked" }); s.phase = "done"; return { s, act }; }
+  if (s.phase === "locking") return awaitLock(s, r, act, end);
+  if (r.exitReason || (r.locked && !r.holderAlive)) { end(r.exitReason || "locked"); return { s, act }; }
   const stalled = r.holderAlive && r.beatAge > K.BEAT_STALE;
   const late = r.holderAlive && r.t - s.t0 >= s.max + K.MAX_GRACE;
   if (!r.holderAlive || stalled || late) {
@@ -185,11 +185,11 @@ function run(argv) {
       return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding)) || "";
     };
     // VEIL_READING is the readings as JSON, or a file of them read every tick.
-    const faked = () => env.VEIL_READING ? JSON.parse(env.VEIL_READING[0] === "/" ? read(env.VEIL_READING) : env.VEIL_READING) : {};
+    const faked = env.VEIL_READING || "{}";
     // Nothing seen yet counts as long ago: the idle counter alone decides.
     let gone = now() - K.AWAY;
     const reading = () => {
-      const fake = faked(), rec = read(path("veil.json")), r = Object.assign({ idle: idle(), locked: sessionLocked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1, up: false, holds: [] }, fake);
+      const fake = JSON.parse(faked[0] === "/" ? read(faked) : faked), rec = read(path("veil.json")), r = Object.assign({ idle: idle(), locked: sessionLocked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1, up: false, holds: [] }, fake);
       gone = sawGone(gone, r, now());
       if (fake.since === undefined) r.since = now() - gone;
       // The record outlives its veil, and its pid can become someone else's.
@@ -326,7 +326,6 @@ function run(argv) {
     }
     return "";
   }
-  const coverOk = () => !coverFault();
   // A real veil hides the cursor. The system honours a hide only from the app in
   // front unless the connection sets SetsCursorInBackground (private), and veil
   // can't count on being in front. `hidden` is the call's answer, not the screen.
@@ -348,9 +347,9 @@ function run(argv) {
 
   cover();
   // WindowServer lists a new window a moment after it's ordered front.
-  let ok = false;
-  for (let i = 0; i < 20 && !ok; i++) { spin(K.TICK); ok = coverOk(); }
-  if (!ok) { const why = coverFault(); close(); say({ ok: false, code: "cover_failed", error: `veil couldn't cover every display (${why}); nothing was locked` }); $.exit(1); }
+  let fault = "unchecked";
+  for (let i = 0; i < 20 && fault; i++) { spin(K.TICK); fault = coverFault(); }
+  if (fault) { close(); say({ ok: false, code: "cover_failed", error: `veil couldn't cover every display (${fault}); nothing was locked` }); $.exit(1); }
   hideCursor();
   say({ ok: true, pid: $.getpid(), covered: Object.keys(wins).map(Number) });
   let s = holderInit({ max: Number(argv[3]), dry }), n = 0, r = null, warden = 0;
@@ -361,7 +360,7 @@ function run(argv) {
     // Input every tick, since it's the cheapest read and the first touch matters
     // most; the rest every third tick (every tick while a lock is pending), and
     // the cover every fifth.
-    if (n % 5 === 0) ok = coverOk();
+    if (n % 5 === 0) fault = coverFault();
     if (n++ % 3 === 0 || !r || s.phase === "locking") {
       write(path("beat"), String(now()));
       keys();
@@ -369,7 +368,7 @@ function run(argv) {
       r = { displays: screens(), covered: Object.keys(wins).map(Number), locked: locked(), asleep: Number($.CGDisplayIsAsleep($.CGMainDisplayID())) === 1 };
     }
     // The cheap triggers every tick: input, `veil down`, and both processes.
-    r = Object.assign({}, r, { t: now(), idle: idle(), coverOk: ok, down: exists(path("down")), ownerAlive: !owner || alive(owner), wardenAlive: warden ? alive(warden) : null });
+    r = Object.assign({}, r, { t: now(), idle: idle(), coverOk: !fault, down: exists(path("down")), ownerAlive: !owner || alive(owner), wardenAlive: warden ? alive(warden) : null });
     const o = holderStep(s, r); s = o.s;
     for (const a of o.act) {
       if (a.kind === "lock") lock(a.why);
@@ -420,15 +419,11 @@ function displays() {
     id, loft: Number($.CGDisplayVendorNumber(id)) === 0x6c66 && Number($.CGDisplayModelNumber(id)) === 0x7466, mirrorOf: Number($.CGDisplayMirrorsDisplay(id)),
   }));
 }
-// Little-endian uint32s from base64.
+// Little-endian uint32s from base64: each character adds six bits, and each after a group's first ends a byte.
 function u32s(b64) {
-  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", bytes = [];
-  for (let i = 0; i < b64.length; i += 4) {
-    const v = [0, 1, 2, 3].map((k) => A.indexOf(b64[i + k]));
-    const x = (v[0] << 18) | (v[1] << 12) | ((v[2] & 63) << 6) | (v[3] & 63);
-    bytes.push((x >> 16) & 255); if (v[2] >= 0) bytes.push((x >> 8) & 255); if (v[3] >= 0) bytes.push(x & 255);
-  }
-  const out = [];
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", bytes = [], out = [];
+  let bits = 0;
+  b64.replace(/=+$/, "").split("").forEach((c, i) => { bits = (bits << 6 | A.indexOf(c)) & 0xffffff; if (i % 4) bytes.push(bits >> (6 - 2 * (i % 4)) & 255); });
   for (let i = 0; i + 3 < bytes.length; i += 4) out.push((bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0);
   return out;
 }
